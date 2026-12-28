@@ -1,0 +1,57 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:17px/1.6 system-ui,sans-serif;max-width:1000px;margin:auto;padding:24px;background:#dcebe4;color:#173a34}input,select,button{font:inherit;padding:8px;margin:4px 0}</style><title>Manage artwork</title></head><body>
+<h1>Manage artwork</h1>
+<div id="login">
+<input id="email" type="email" placeholder="Email"> <input id="pass" type="password" placeholder="Password"> <button id="in">Log in</button>
+</div>
+<div id="panel" hidden>
+<p><select id="type"><option>Illustration</option><option>Sticker</option><option>Clipart</option></select></p>
+<p>Pictures <input id="files" type="file" accept="image/*" multiple></p>
+<p>Or a folder <input id="folder" type="file" webkitdirectory multiple></p>
+<button id="out">Log out</button>
+<ul id="list"></ul>
+</div>
+<p id="status" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const db = supabase.createClient(ART.url, ART.key), $ = id => document.getElementById(id);
+const say = t => $("status").textContent = t;
+async function refresh() {
+  const { data: { session } } = await db.auth.getSession();
+  $("login").hidden = !!session; $("panel").hidden = !session;
+  if (!session) return;
+  const { data, error } = await db.from("works").select("*").order("created_at", { ascending: false });
+  if (error) return say(error.message);
+  $("list").replaceChildren(...data.map(w => {
+    const li = document.createElement("li"), b = document.createElement("button"), img = new Image(60);
+    img.src = db.storage.from("art").getPublicUrl(w.path).data.publicUrl;
+    b.textContent = "Delete";
+    b.onclick = async () => {
+      if (b.textContent === "Delete") return b.textContent = "Tap again to delete";
+      const f = await db.storage.from("art").remove([w.path]);
+      if (f.error) return say(f.error.message);
+      const r = await db.from("works").delete().eq("id", w.id);
+      say(r.error ? r.error.message : "Deleted " + w.title); refresh();
+    };
+    li.append(img, " " + w.title + " ", b); return li;
+  }));
+}
+$("in").onclick = async () => {
+  const { error } = await db.auth.signInWithPassword({ email: $("email").value, password: $("pass").value });
+  say(error ? error.message : ""); refresh();
+};
+$("out").onclick = async () => { await db.auth.signOut(); refresh(); };
+$("files").onchange = $("folder").onchange = async e => {
+  const files = [...e.target.files].filter(f => f.type.startsWith("image/")), failed = [];
+  for (const [i, f] of files.entries()) {
+    say("Uploading " + (i + 1) + " of " + files.length);
+    const path = crypto.randomUUID() + "." + f.name.split(".").pop();
+    let { error } = await db.storage.from("art").upload(path, f);
+    if (!error) ({ error } = await db.from("works").insert({ title: f.name.replace(/\.[^.]+$/, ""), type: $("type").value, path }));
+    if (error) failed.push(f.name + ": " + error.message);
+  }
+  say((files.length - failed.length) + " uploaded. " + failed.join("; "));
+  e.target.value = ""; refresh();
+};
+refresh();
+</script></body></html>
